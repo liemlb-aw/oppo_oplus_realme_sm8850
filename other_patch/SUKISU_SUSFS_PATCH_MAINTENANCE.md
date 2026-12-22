@@ -1,16 +1,19 @@
-# SukiSU / SUSFS Patch Maintenance
+# SukiSU Nova / SUSFS Patch Maintenance
 
 ## Current 6.12.23 Workflow
 
-The 6.12.23 workflow pins SukiSU Nova v3.0.0, SUSFS v2.4.0 for Android 16 / 6.12, and NoMount v2.4.0. Nova v3.0.0 does not provide the `KSU_SUSFS` integration required by the SUSFS kernel patch, so the workflow applies `sukisu_susfs_full.patch`, rebased specifically on the Nova v3.0.0 commit below. The workflow applies the pinned upstream SUSFS kernel patch directly; `sukisu_susfs_kernel.patch` is a historical paired patch and is not applied.
+The 6.12.23 workflow uses SukiSU Nova's `builtin` source, which contains native SUSFS and inline-hook support. It does not apply the legacy `sukisu_susfs_full.patch` adapter. SUSFS v2.4.0 is pinned for Android 16 / 6.12; the matching kernel patch is applied with the compatibility helper pinned from the reference `OnePlus_KernelSU_SUSFS` repository. NoMount v2.4.0 is linked into `common/fs/nomount`. Unrelated kernel patches and options are maintained separately.
 
 Current pins:
 
-- SukiSU Nova v3.0.0: `c60f21b9e00e35e898f8d21e0612465b76b9beec`
+- SukiSU Nova `builtin`: `c776d8abddc2e67a4cfed5f2b6acff0f6869ada1`
 - SUSFS v2.4.0 integration: `a4e428a3635b8e4ab78c94f9c0e295aa9cb7ddf0`
+- SUSFS compatibility helper source: `liemlb-aw/OnePlus_KernelSU_SUSFS` commit `1adfc83255c8217ae266907e030e43e1f5eeb4ce`
 - NoMount v2.4.0: `950d2ca6193d26fcd460e39397c31758e04d06ae`
 
-The adapter disables preinit explicitly, switches Nova to SUSFS's direct-hook ABI, and removes the legacy syscall-event bridge, hook manager, task marker, and per-architecture syscall-hook objects. It keeps the ARM64 text-patching helper used by mount-hide. The adapter is only supported for the pinned Nova revision. Its patch applies cleanly to the pinned Nova source; a full kernel build is still required to confirm compilation. If Nova or SUSFS changes, regenerate and validate the adapter against the new exact revisions before changing workflow pins. The remaining sections are historical notes for the earlier Ultra integration.
+The helper is checksum-verified in the workflow and fails if kernel-patch conflicts remain. SukiSU is checked out sparsely (`kernel` and `uapi`), then its in-tree UAPI and kernel header links are created as in the reference workflow. With SUSFS enabled, the generated config must contain `CONFIG_KSU_SUSFS=y` and `CONFIG_KSU_SUSFS_INLINE_HOOK=y`. These integration steps are not yet confirmed by a successful complete CI kernel build.
+
+The remaining adapter notes below are historical. The `sukisu_susfs_full.patch` and paired kernel patch describe the superseded v3.0.0 integration and must not be re-enabled for the native `builtin` source.
 
 The historical paired patches are:
 
@@ -19,11 +22,11 @@ The historical paired patches are:
 
 These patches form one integration. Do not update either one in isolation and assume the combination still works. SUSFS changes kernel call sites and ABI expectations; the SukiSU patch must provide the matching implementation, state, and lifecycle.
 
-## Why Both Patches Exist
+## Why the Historical Patch Pair Was Required
 
 SUSFS v2's kernel patch expects direct KernelSU hook entry points and static keys. SukiSU's default syscall-hook path has different function signatures and ownership. A shim that defines only the symbols named in one linker error is insufficient: the linker may accept functions whose C ABI is wrong, and other call sites or boot-time behavior may still be missing.
 
-The full SukiSU patch adapts the SUSFS companion integration to SukiSU while preserving SukiSU-specific manager and extension code. The kernel patch records the matching SUSFS kernel changes and any necessary hunk re-anchoring for the target kernel revision.
+The historical full SukiSU patch adapted the SUSFS companion integration to the old SukiSU tree. The paired kernel patch recorded the matching SUSFS kernel changes and target-specific hunk re-anchoring.
 
 The original investigation found that:
 
@@ -34,13 +37,13 @@ The original investigation found that:
 
 ## Source Pairing
 
-Always record and build against exact commit SHAs for all three inputs:
+For historical adapter work, record and build against exact commit SHAs for all three inputs:
 
 1. The Android common kernel source.
-2. SukiSU Nova (the current adapter is pinned to v3.0.0).
+2. SukiSU Nova (the superseded adapter was pinned to v3.0.0).
 3. The SUSFS fork and branch used by the workflow.
 
-The historical paired kernel patch was built against `cctv18/susfs4oki` on its Android 16 / 6.12 development branch. The current workflow uses the upstream kernel patch from the pinned SUSFS v2.4.0 commit together with the Nova-specific adapter described above.
+The historical paired kernel patch was built against `cctv18/susfs4oki` on its Android 16 / 6.12 development branch. The current workflow applies the pinned SUSFS v2.4.0 kernel patch through the reference compatibility helper; native Nova SUSFS integration replaces the old adapter.
 
 Earlier Ultra integration research used SukiSU `48b5e405271caf2d6a0fe9cf5c787090c4f9d67e` and SUSFS `5f236a7b573c5a21ad0e5871ee96b63b89486596`; these are historical baselines. Kernel commit `1fdec1073c8fa24282dcbe8395593759c2ce0d17` was used for earlier validation, but the corresponding workflow pin is commented out. Before regenerating or releasing patches, pin the actual workflow inputs and verify the checked-out SHAs in its logs.
 

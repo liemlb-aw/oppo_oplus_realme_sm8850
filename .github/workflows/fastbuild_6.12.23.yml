@@ -8,10 +8,13 @@ env:
   KERNEL_NAME: 'android16-5-ga8f88ad96df3-ab13929693-4k'
   CCACHE_KEY: ccache-ecsv4-6.12.23
   # KERNEL_COMMIT: '1fdec1073c8fa24282dcbe8395593759c2ce0d17'
-  # SukiSU Nova v3.0.0
-  SUKISU_COMMIT: 'c60f21b9e00e35e898f8d21e0612465b76b9beec'
+  # SukiSU Nova builtin branch, with native SUSFS inline-hook support
+  SUKISU_COMMIT: 'c776d8abddc2e67a4cfed5f2b6acff0f6869ada1'
   # SUSFS v2.4.0, Android 16 / 6.12 integration
   SUSFS_COMMIT: 'a4e428a3635b8e4ab78c94f9c0e295aa9cb7ddf0'
+  # Immutable revision of the SUSFS compatibility applier used by the reference workflow
+  SUSFS_COMPAT_COMMIT: '1adfc83255c8217ae266907e030e43e1f5eeb4ce'
+  SUSFS_COMPAT_SHA256: 'e380652d46d53ee69a8d9064f4e1720f7ef9f2b0594d42fc262c0758588954b5'
 
 on:
   workflow_dispatch:
@@ -28,10 +31,10 @@ on:
           - 'ksu'
           - 'none'
       ksu_branch_or_hash:
-        description: 'KSU branch, tag, or full 40-character commit SHA (empty = default branch for selected type)'
+        description: 'KSU branch, tag, or full 40-character commit SHA (empty = default; SukiSU Nova uses pinned builtin)'
         required: false
         type: string
-        default: "v3.0.0"
+        default: "builtin"
       susfs_enable:
         description: '是否开启susfs(用于增强隐藏环境挂载功能; 可能轻微增加耗电，上游更新导致不稳定时或不需要可关闭)'
         required: true
@@ -192,7 +195,7 @@ jobs:
             KSU_CACHE_REF="${{ inputs.ksu_branch_or_hash }}"
             [[ -n "$KSU_CACHE_REF" ]] || KSU_CACHE_REF="default"
             KSU_CACHE_REF="${KSU_CACHE_REF//[^[:alnum:]_-]/-}"
-            CCACHE_REAL_KEY+="-sukisu-nova-${KSU_CACHE_REF}-susfs-${SUSFS_COMMIT:0:7}-v2"
+            CCACHE_REAL_KEY+="-sukisu-nova-${KSU_CACHE_REF}-susfs-${SUSFS_COMMIT:0:7}-v3"
           fi
           echo "CCACHE_REAL_KEY=$CCACHE_REAL_KEY" >> $GITHUB_ENV
 
@@ -338,30 +341,24 @@ jobs:
           fi
           if [[ ${{ github.event.inputs.ksu_type }} == "sukisu" ]]; then
             echo "正在配置SukiSU Nova..."
-            SUKISU_SETUP_REF="${KSU_BRANCH_OR_HASH:-v3.0.0}"
-            SUKISU_SETUP_SCRIPT="$(mktemp /tmp/sukisu_setup_XXXXXX.sh)"
-            trap 'rm -f "$SUKISU_SETUP_SCRIPT"' EXIT
-            if ! curl --fail --location --proto '=https' --tlsv1.2 -LSs \
-              --retry 5 --retry-delay 5 --retry-all-errors \
-              "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/${SUKISU_SETUP_REF}/kernel/setup.sh" \
-              -o "$SUKISU_SETUP_SCRIPT"; then
-              echo "::error::Failed to download SukiSU Nova setup.sh"
-              exit 1
+            SUKISU_SETUP_REF="${KSU_BRANCH_OR_HASH:-builtin}"
+            SUKISU_CHECKOUT_REF="$SUKISU_SETUP_REF"
+            if [[ "$SUKISU_SETUP_REF" == "builtin" ]]; then
+              SUKISU_CHECKOUT_REF="${{ env.SUKISU_COMMIT }}"
             fi
-            SCRIPT_SIZE="$(stat -c%s "$SUKISU_SETUP_SCRIPT")"
-            if [[ "$SCRIPT_SIZE" -lt 512 ]] || ! head -n1 "$SUKISU_SETUP_SCRIPT" | grep -q '^#!'; then
-              echo "::error::Downloaded SukiSU Nova setup.sh is invalid (${SCRIPT_SIZE} bytes)"
-              exit 1
-            fi
-            bash "$SUKISU_SETUP_SCRIPT" "$SUKISU_SETUP_REF"
+            SUKISU_REPO="https://git.nya.shirkneko.top:20003/shirkneko/SukiSU.git"
             KSU_REPO_DIR="$(pwd)/KernelSU"
-            checkout_ksu_ref "$KSU_REPO_DIR" "$SUKISU_SETUP_REF"
-            if [[ "$SUKISU_SETUP_REF" == "v3.0.0" && "$KSU_COMMIT_SHA" != "${{ env.SUKISU_COMMIT }}" ]]; then
-              echo "::error::SukiSU Nova v3.0.0 resolved to unexpected commit $KSU_COMMIT_SHA"
+            git clone --filter=blob:none --no-checkout --no-tags --sparse \
+              "$SUKISU_REPO" "$KSU_REPO_DIR"
+            git -C "$KSU_REPO_DIR" sparse-checkout set kernel uapi
+            KSU_BRANCH_OR_HASH="$SUKISU_CHECKOUT_REF"
+            checkout_ksu_ref "$KSU_REPO_DIR" "$SUKISU_CHECKOUT_REF"
+            if [[ "$SUKISU_SETUP_REF" == "builtin" && "$KSU_COMMIT_SHA" != "${{ env.SUKISU_COMMIT }}" ]]; then
+              echo "::error::SukiSU Nova builtin resolved to unexpected commit $KSU_COMMIT_SHA"
               exit 1
             fi
             KSU_KDIR="$KSU_REPO_DIR/kernel"
-            [[ -d "$KSU_KDIR" ]] || { echo "::error::SukiSU Nova setup did not create KernelSU/kernel"; exit 1; }
+            [[ -d "$KSU_KDIR" ]] || { echo "::error::SukiSU Nova checkout did not provide KernelSU/kernel"; exit 1; }
             [[ -f "$KSU_KDIR/Kbuild" ]] || { echo "::error::SukiSU Nova Kbuild file missing"; exit 1; }
             [[ "$(realpath common/drivers/kernelsu)" == "$KSU_KDIR" ]] \
               || { echo "::error::The kernel does not reference the expected SukiSU Nova source"; exit 1; }
@@ -387,17 +384,14 @@ jobs:
             done < <(grep -rlwE 'allow_shell|ksu_late_loaded|ksu_no_custom_rc' "$KSU_KDIR" --include='*.c' 2>/dev/null || true)
             fi
 
-            if [[ -d "$KSU_REPO_DIR/uapi" ]]; then
-              mkdir -p ./common/include/uapi
-              cp "$KSU_REPO_DIR/uapi/"*.h ./common/include/uapi/ 2>/dev/null || true
+            if [[ -d "$KSU_REPO_DIR/uapi" && ! -e "$KSU_KDIR/uapi" ]]; then
+              ln -s ../uapi "$KSU_KDIR/uapi"
             fi
-
-            # Use the symlinked in-tree Kbuild location so KSU_KERNEL_DIR resolves
-            # consistently for SUSFS and non-SUSFS builds.
-            sed -i \
-              -e 's|^KSU_KERNEL_DIR := $(srctree)/$(src)$|KSU_KERNEL_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))|' \
-              -e 's|^KSU_KERNEL_DIR := $(src)$|KSU_KERNEL_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))|' \
-              "$KSU_KDIR/Kbuild"
+            for header in "$KSU_KDIR"/include/*.h; do
+              [[ -f "$header" ]] || continue
+              header_name="$(basename "$header")"
+              [[ -e "$KSU_KDIR/$header_name" ]] || ln -s "include/$header_name" "$KSU_KDIR/$header_name"
+            done
 
             KSU_VERSION="$SUKISU_SETUP_REF"
 
@@ -468,36 +462,27 @@ jobs:
             cp ./susfs4ksu/kernel_patches/50_add_susfs_in_gki-${{ env.ANDROID_VERSION }}-${{ env.KERNEL_VERSION }}.patch ./common/
             cp ./susfs4ksu/kernel_patches/fs/* ./common/fs/
             cp ./susfs4ksu/kernel_patches/include/linux/* ./common/include/linux/
-            cd ./common
-            patch --dry-run -p1 -F 3 < 50_add_susfs_in_gki-${{ env.ANDROID_VERSION }}-${{ env.KERNEL_VERSION }}.patch
-            patch -p1 -F 3 < 50_add_susfs_in_gki-${{ env.ANDROID_VERSION }}-${{ env.KERNEL_VERSION }}.patch
+            SUSFS_COMPAT_SCRIPT="$PWD/apply_kernel_susfs_patch.sh"
+            curl --fail --location --proto '=https' --tlsv1.2 \
+              --retry 5 --retry-delay 5 --retry-all-errors \
+              "https://raw.githubusercontent.com/liemlb-aw/OnePlus_KernelSU_SUSFS/${SUSFS_COMPAT_COMMIT}/scripts/susfs_compat/apply_kernel_susfs_patch.sh" \
+              -o "$SUSFS_COMPAT_SCRIPT"
+            printf '%s  %s\n' "$SUSFS_COMPAT_SHA256" "$SUSFS_COMPAT_SCRIPT" | sha256sum --check
+            bash "$SUSFS_COMPAT_SCRIPT" \
+              "$PWD/common" \
+              "$PWD/common/50_add_susfs_in_gki-${{ env.ANDROID_VERSION }}-${{ env.KERNEL_VERSION }}.patch"
             echo "Pinned SUSFS v2.4.0 Android 16/6.12 kernel patch applied"
-            cd ..
           else
             echo "已选择无内置KernelSU模式，跳过susfs配置..."
           fi
           if [[ "${{ github.event.inputs.ksu_type }}" == "sukisu" ]]; then
-            [[ "$(git -C KernelSU rev-parse HEAD)" == "$SUKISU_COMMIT" ]] \
-              || { echo "::error::The SUSFS adapter is pinned to SukiSU Nova v3.0.0 ($SUKISU_COMMIT)"; exit 1; }
-            SUKISU_SUSFS_PATCH="$PWD/sukisu_susfs_full.patch"
-            curl --fail --location --proto '=https' --tlsv1.2 \
-              --retry 5 --retry-delay 5 --retry-all-errors \
-              "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/other_patch/sukisu_susfs_full.patch" \
-              -o "$SUKISU_SUSFS_PATCH"
-            [[ -s "$SUKISU_SUSFS_PATCH" ]] \
-              || { echo "::error::Downloaded SukiSU Nova SUSFS adapter is empty"; exit 1; }
-            git -C KernelSU apply --check "$SUKISU_SUSFS_PATCH" \
-              || { echo "::error::SukiSU Nova SUSFS adapter does not apply cleanly"; exit 1; }
-            git -C KernelSU apply "$SUKISU_SUSFS_PATCH"
             grep -q '^config KSU_SUSFS$' KernelSU/kernel/Kconfig \
-              || { echo "::error::SukiSU SUSFS adapter did not add its Kconfig entry"; exit 1; }
-            grep -q 'DEFINE_STATIC_KEY_TRUE(ksu_su_compat_enabled)' KernelSU/kernel/feature/sucompat.c \
-              || { echo "::error::SukiSU SUSFS adapter did not add the required direct-hook key"; exit 1; }
-            if grep -Eq '^kernelsu-objs[[:space:]]*\+=[[:space:]]+hook/(lsm_hook|syscall_event_bridge|syscall_hook_manager|tp_marker|arm64/syscall_hook|x86_64/syscall_hook|riscv64/syscall_hook)\.o$' KernelSU/kernel/Kbuild; then
-              echo "::error::Legacy syscall-hook objects must not be built with the SUSFS direct-hook adapter"
-              exit 1
-            fi
-            echo "SukiSU Nova v3.0.0 SUSFS adapter applied"
+              || { echo "::error::Selected SukiSU Nova source has no native SUSFS Kconfig"; exit 1; }
+            grep -q '^config KSU_SUSFS_INLINE_HOOK$' KernelSU/kernel/Kconfig \
+              || { echo "::error::Selected SukiSU Nova source has no SUSFS inline-hook backend"; exit 1; }
+            grep -q 'include $(KSU_KBUILD_DIR)/susfs.mk' KernelSU/kernel/Kbuild \
+              || { echo "::error::Selected SukiSU Nova source is missing native SUSFS build integration"; exit 1; }
+            echo "SukiSU Nova builtin native SUSFS integration verified"
           fi
           if [[ ${{ github.event.inputs.ksu_type }} == "ksu" ]]; then
             echo "正在为原版 KernelSU (tiann/KernelSU)添加补丁..."
@@ -542,6 +527,9 @@ jobs:
           echo "CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y" >> ./common/arch/arm64/configs/gki_defconfig
           echo "CONFIG_KSU_SUSFS_OPEN_REDIRECT=y" >> ./common/arch/arm64/configs/gki_defconfig
           echo "CONFIG_KSU_SUSFS_SUS_MAP=y" >> ./common/arch/arm64/configs/gki_defconfig
+          if [[ "${{ inputs.ksu_type }}" == "sukisu" ]]; then
+            echo "CONFIG_KSU_SUSFS_INLINE_HOOK=y" >> ./common/arch/arm64/configs/gki_defconfig
+          fi
           if ! grep -q '^config KSU_SUSFS_PRIORITY_UID_FILTER$' KernelSU/kernel/Kconfig; then
             awk '
               !inserted && /^endmenu$/ {
@@ -818,10 +806,9 @@ jobs:
           NOMOUNT_DEST="common/fs/nomount"
           [[ -d "$NOMOUNT_SOURCE" ]] || { echo "::error::NoMount kernel/src directory missing"; exit 1; }
           rm -rf "$NOMOUNT_DEST"
-          mkdir -p "$NOMOUNT_DEST"
-          cp -a "$NOMOUNT_SOURCE"/. "$NOMOUNT_DEST"/
+          ln -s "$(realpath --relative-to=common/fs "$NOMOUNT_SOURCE")" "$NOMOUNT_DEST"
           for file in nomount.c nomount.h Kconfig Makefile; do
-            [[ -f "$NOMOUNT_DEST/$file" ]] || { echo "::error::$NOMOUNT_DEST/$file missing after copy"; exit 1; }
+            [[ -f "$NOMOUNT_DEST/$file" ]] || { echo "::error::$NOMOUNT_DEST/$file missing after linking source"; exit 1; }
           done
 
           if ! grep -qF 'obj-$(CONFIG_NOMOUNT) += nomount/' common/fs/Makefile; then
@@ -971,6 +958,8 @@ jobs:
               || { echo "::error::SukiSU must be built in (CONFIG_KSU=y)"; exit 1; }
             grep -qx 'CONFIG_KSU_SUSFS=y' out/.config \
               || { echo "::error::SUSFS Kconfig integration did not enable CONFIG_KSU_SUSFS"; exit 1; }
+            grep -qx 'CONFIG_KSU_SUSFS_INLINE_HOOK=y' out/.config \
+              || { echo "::error::SukiSU SUSFS inline-hook backend was not enabled"; exit 1; }
             grep -qx 'CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y' out/.config \
               || { echo "::error::SUSFS 2.4.0 priority UID filter was not enabled"; exit 1; }
             make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="$CC" LD="$LD" OBJCOPY="llvm-objcopy" O=out security/selinux/
