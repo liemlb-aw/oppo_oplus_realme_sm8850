@@ -372,10 +372,6 @@ jobs:
               printf '\nccflags-y += -I%s -I%s/include\n' "$KSU_KDIR" "$KSU_KDIR" >> "$KSU_KDIR/Kbuild"
               printf 'ccflags-y += -include linux/string.h -include %s/ksu.h\n' "$KSU_KDIR" >> "$KSU_KDIR/Kbuild"
             fi
-            if [[ -d "$KSU_REPO_DIR/uapi" ]]; then
-              mkdir -p ./common/include/uapi
-              cp "$KSU_REPO_DIR/uapi/"*.h ./common/include/uapi/ 2>/dev/null || true
-            fi
             _sukisu_inject_extern() {
               local declaration="$1" symbol="$2" source
               while IFS= read -r source; do
@@ -391,15 +387,19 @@ jobs:
             done < <(grep -rlwE 'allow_shell|ksu_late_loaded|ksu_no_custom_rc' "$KSU_KDIR" --include='*.c' 2>/dev/null || true)
             fi
 
-            KSU_VERSION="$SUKISU_SETUP_REF"
-            if [[ "${{ inputs.susfs_enable }}" != "true" ]]; then
+            if [[ -d "$KSU_REPO_DIR/uapi" ]]; then
+              mkdir -p ./common/include/uapi
+              cp "$KSU_REPO_DIR/uapi/"*.h ./common/include/uapi/ 2>/dev/null || true
+            fi
 
-            # Keep KSU_KERNEL_DIR anchored to the real Kbuild location for 6.12 in-tree builds.
+            # Use the symlinked in-tree Kbuild location so KSU_KERNEL_DIR resolves
+            # consistently for SUSFS and non-SUSFS builds.
             sed -i \
               -e 's|^KSU_KERNEL_DIR := $(srctree)/$(src)$|KSU_KERNEL_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))|' \
               -e 's|^KSU_KERNEL_DIR := $(src)$|KSU_KERNEL_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))|' \
               "$KSU_KDIR/Kbuild"
-            fi
+
+            KSU_VERSION="$SUKISU_SETUP_REF"
 
             DEFCONFIG="./common/arch/arm64/configs/gki_defconfig"
             sed -i -e '/^CONFIG_KSU=/d' -e '/^CONFIG_KPM=/d' -e '/^CONFIG_KSU_FULL_NAME_FORMAT=/d' "$DEFCONFIG"
