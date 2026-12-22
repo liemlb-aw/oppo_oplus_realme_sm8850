@@ -1,6 +1,18 @@
 # SukiSU / SUSFS Patch Maintenance
 
-This guide describes how to update the two patches consumed by the sm8850 build workflow:
+## Current 6.12.23 Workflow
+
+The 6.12.23 workflow now uses SukiSU Nova v3.0.0's native SUSFS integration with the pinned SUSFS v2.4.0 Android 16 / 6.12 kernel patch. It no longer downloads or applies `sukisu_susfs_full.patch` or `sukisu_susfs_kernel.patch`; the procedures below document the legacy Ultra adapter and must not be used to configure the current workflow.
+
+Current pins:
+
+- SukiSU Nova v3.0.0: `c60f21b9e00e35e898f8d21e0612465b76b9beec`
+- SUSFS v2.4.0 integration: `a4e428a3635b8e4ab78c94f9c0e295aa9cb7ddf0`
+- NoMount v2.4.0: `950d2ca6193d26fcd460e39397c31758e04d06ae`
+
+The remaining sections are historical notes for maintaining the legacy Ultra adapter only.
+
+This guide describes the two legacy patches, which are not consumed by the current workflow:
 
 - `sukisu_susfs_full.patch` modifies the SukiSU checkout under `KernelSU/`.
 - `sukisu_susfs_kernel.patch` modifies the Android common kernel checkout under `common/`.
@@ -28,7 +40,7 @@ Always record and build against exact commit SHAs for all three inputs:
 2. SukiSU Ultra.
 3. The SUSFS fork and branch used by the workflow.
 
-The workflow currently consumes `cctv18/susfs4oki` on its Android 16 / 6.12 development branch. Do not substitute the separate `simonpunk/susfs4ksu` checkout without confirming that its patch API and feature set match.
+The legacy patches were built against `cctv18/susfs4oki` on its Android 16 / 6.12 development branch. The current workflow uses its pinned v2.4.0 patch directly with Nova's native SUSFS support.
 
 As of the current patch revision, local research used SukiSU `48b5e405271caf2d6a0fe9cf5c787090c4f9d67e` and the workflow pins SUSFS `5f236a7b573c5a21ad0e5871ee96b63b89486596`. Kernel commit `1fdec1073c8fa24282dcbe8395593759c2ce0d17` was used for earlier validation, but the corresponding workflow pin is commented out. These are historical maintenance baselines, not a guarantee of the revisions a run currently fetches. Before regenerating or releasing patches, pin the actual workflow inputs and verify the checked-out SHAs in its logs.
 
@@ -173,13 +185,13 @@ Then build with the same target config and compiler family as CI:
 
 If any source SHA changes, repeat the applicability and focused compile checks for both patches. If the SUSFS or kernel patch rejects, rebase that hunk explicitly; do not patch only the reported missing symbol. If only SukiSU changes, rebase `sukisu_susfs_full.patch` and still compile its callers against the unchanged kernel patch.
 
-## Update Workflow Pins
+## Historical Workflow Pin Guidance
 
-Before using regenerated patches in CI, update the source pins in `.github/workflows/fastbuild_6.12.23.yml` and enable the checkout assertions. At present, `KERNEL_COMMIT` and `SUKISU_COMMIT` are commented out; SUSFS is pinned. Make all three exact SHAs explicit for a validated release, and verify the log prints the matching checked-out revisions. Update the SUSFS branch name and upstream patch path if the kernel or Android version changes.
+The advice below applied to the legacy adapter-patch workflow and is superseded by the current workflow described at the top. Do not re-enable these patches without revalidating them against the exact Nova and SUSFS revisions.
 
-The workflow applies `sukisu_susfs_full.patch` to `KernelSU/` first, then copies SUSFS sources/headers and applies `sukisu_susfs_kernel.patch` to `common/`. Preserve this ordering and fail the run on either `git apply --check` or application failure.
+The legacy workflow applied `sukisu_susfs_full.patch` to `KernelSU/` first, then copied SUSFS sources/headers and applied `sukisu_susfs_kernel.patch` to `common/`.
 
-## Current Known Baselines
+## Historical Known Baselines
 
 These values describe the patch state after the November 7, 2026 SukiSU update; re-check them before reusing them:
 
