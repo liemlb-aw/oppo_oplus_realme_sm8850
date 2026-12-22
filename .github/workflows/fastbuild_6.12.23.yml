@@ -479,7 +479,13 @@ jobs:
           if [[ "${{ github.event.inputs.ksu_type }}" == "sukisu" ]]; then
             [[ "$(git -C KernelSU rev-parse HEAD)" == "$SUKISU_COMMIT" ]] \
               || { echo "::error::The SUSFS adapter is pinned to SukiSU Nova v3.0.0 ($SUKISU_COMMIT)"; exit 1; }
-            SUKISU_SUSFS_PATCH="$GITHUB_WORKSPACE/other_patch/sukisu_susfs_full.patch"
+            SUKISU_SUSFS_PATCH="$PWD/sukisu_susfs_full.patch"
+            curl --fail --location --proto '=https' --tlsv1.2 \
+              --retry 5 --retry-delay 5 --retry-all-errors \
+              "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/other_patch/sukisu_susfs_full.patch" \
+              -o "$SUKISU_SUSFS_PATCH"
+            [[ -s "$SUKISU_SUSFS_PATCH" ]] \
+              || { echo "::error::Downloaded SukiSU Nova SUSFS adapter is empty"; exit 1; }
             git -C KernelSU apply --check "$SUKISU_SUSFS_PATCH" \
               || { echo "::error::SukiSU Nova SUSFS adapter does not apply cleanly"; exit 1; }
             git -C KernelSU apply "$SUKISU_SUSFS_PATCH"
