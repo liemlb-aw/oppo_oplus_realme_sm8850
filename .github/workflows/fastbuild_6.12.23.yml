@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       ksu_type:
-        description: 'KernelSU分支(BakaSU/SukiSU Ultra/KernelSU Next/KSU(原版)/无内置KSU,默认BakaSU)'
+        description: 'KernelSU分支(BakaSU/SukiSU Nova/KernelSU Next/KSU(原版)/无内置KSU,默认BakaSU)'
         required: true
         type: choice
         default: 'bakasu'
@@ -22,11 +22,21 @@ on:
           - 'ksunext'
           - 'ksu'
           - 'none'
+      ksu_commit:
+        description: 'SukiSU Nova管理器对齐提交SHA(留空解析main最新提交)'
+        required: false
+        type: string
+        default: ''
       susfs_enable:
         description: '是否开启susfs(用于增强隐藏环境挂载功能; 可能轻微增加耗电，上游更新导致不稳定时或不需要可关闭)'
         required: true
         type: boolean
         default: 'true'
+      nomount_enable:
+        description: '是否启用 NoMount v2.4.0 内核支持(需另行安装配套 NoMount 模块)'
+        required: true
+        type: boolean
+        default: true
       kpm_enable:
         description: '是否开启kpm(使用KpatchNext独立实现kpm(支持任意KSU/面具环境); 不需要可保持默认关闭)'
         required: true
@@ -255,8 +265,8 @@ jobs:
         run: |
           # 进入内核工作目录
           cd kernel_workspace
-          if [[ ${{ github.event.inputs.ksu_type }} == "sukisu" || ${{ github.event.inputs.ksu_type }} == "bakasu" ]]; then
-            echo "正在配置BakaSU（由于SukiSU长期未维护无法正常编译，且BakaSU兼容sukisu管理器，故SukiSU源码仓库已重定向为bakasu）..."
+          if [[ ${{ github.event.inputs.ksu_type }} == "bakasu" ]]; then
+            echo "正在配置BakaSU..."
             curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/refs/heads/main/kernel/setup.sh" | bash -s main
             echo 'CONFIG_KSU_FULL_NAME_FORMAT="%TAG_NAME%-%COMMIT_SHA%@cctv18"' >> ./common/arch/arm64/configs/gki_defconfig
             cd ./KernelSU
@@ -265,6 +275,84 @@ jobs:
             # 存储版本号到 GitHub 环境变量
             echo "KSUVER=$KSU_VERSION" >> $GITHUB_ENV
             echo "ksuver=$KSU_VERSION" >> $GITHUB_OUTPUT
+          elif [[ ${{ github.event.inputs.ksu_type }} == "sukisu" ]]; then
+            echo "正在配置 SukiSU Nova (builtin)..."
+            SUKISU_REPO="https://git.nya.shirkneko.top:20003/shirkneko/SukiSU.git"
+            SUKISU_API="https://git.nya.shirkneko.top:20003/api/v1/repos/shirkneko/SukiSU"
+            for attempt in 1 2 3; do
+              if git clone --depth=1 --single-branch --no-tags --filter=blob:none --sparse \
+                  --branch builtin "$SUKISU_REPO" KernelSU 2>/dev/null \
+                  && git -C KernelSU sparse-checkout set kernel uapi; then
+                break
+              fi
+              rm -rf KernelSU
+              if [[ "$attempt" == "3" ]]; then
+                echo "无法克隆 SukiSU Nova builtin 分支"
+                exit 1
+              fi
+            done
+            DRIVER_DIR="./common/drivers"
+            ln -sfn "$(realpath --relative-to="$DRIVER_DIR" "./KernelSU/kernel")" "$DRIVER_DIR/kernelsu"
+            grep -q "obj-.*CONFIG_KSU.*kernelsu/" "$DRIVER_DIR/Makefile" || \
+              printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$DRIVER_DIR/Makefile"
+            if ! grep -q 'source "drivers/kernelsu/Kconfig"' "$DRIVER_DIR/Kconfig"; then
+              sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' "$DRIVER_DIR/Kconfig"
+            fi
+            KSU_COMMIT="${{ github.event.inputs.ksu_commit }}"
+            if [[ -n "$KSU_COMMIT" && ! "$KSU_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "SukiSU Nova提交必须是40位小写十六进制SHA"
+              exit 1
+            fi
+            SUKISU_COUNT_REF="${KSU_COMMIT:-main}"
+            SUKISU_HDR=$(mktemp)
+            SUKISU_BODY=$(mktemp)
+            if ! curl -fsSL --retry 3 --retry-delay 3 --max-time 30 -G \
+                --data-urlencode "sha=$SUKISU_COUNT_REF" --data "limit=1" \
+                -D "$SUKISU_HDR" -o "$SUKISU_BODY" "$SUKISU_API/commits"; then
+              rm -f "$SUKISU_HDR" "$SUKISU_BODY"
+              echo "无法从 SukiSU Nova API 解析提交 '$SUKISU_COUNT_REF'"
+              exit 1
+            fi
+            KSU_COMMIT_COUNT=$(tr -d '\r' < "$SUKISU_HDR" \
+              | sed -n 's/^[Xx]-[Tt]otal-[Cc]ount:[[:space:]]*\([0-9]*\).*/\1/p' \
+              | tail -n 1)
+            SUKISU_RESOLVED_SHA=$(jq -r '.[0].sha // empty' "$SUKISU_BODY")
+            rm -f "$SUKISU_HDR" "$SUKISU_BODY"
+            if ! [[ "$KSU_COMMIT_COUNT" =~ ^[0-9]+$ ]] || \
+               ! [[ "$SUKISU_RESOLVED_SHA" =~ ^[0-9a-f]{40}$ ]] || \
+               { [[ -n "$KSU_COMMIT" ]] && [[ "$SUKISU_RESOLVED_SHA" != "$KSU_COMMIT" ]]; }; then
+              echo "SukiSU Nova API返回的提交SHA或提交数无效 (ref=$SUKISU_COUNT_REF)"
+              exit 1
+            fi
+            KSU_BRANCH_FILE=""
+            for KSU_CAND in KernelSU/kernel/kbuild-config/version.mk KernelSU/kernel/Makefile; do
+              if [[ -f "$KSU_CAND" ]] && grep -qE '^REPO_BRANCH[[:space:]]*[:?+]?=' "$KSU_CAND"; then
+                KSU_BRANCH_FILE="$KSU_CAND"
+                break
+              fi
+            done
+            if [[ -z "$KSU_BRANCH_FILE" ]] || \
+               ! grep -qE '^REPO_BRANCH[[:space:]]*[:?+]?=[[:space:]]*main[[:space:]]*$' "$KSU_BRANCH_FILE"; then
+              echo "未找到预期的 SukiSU Nova REPO_BRANCH=main 定义"
+              exit 1
+            fi
+            sed -i -E "s|^(REPO_BRANCH[[:space:]]*[:?+]?=[[:space:]]*)main([[:space:]]*)$|\\1${SUKISU_RESOLVED_SHA}\\2|" "$KSU_BRANCH_FILE"
+            if ! grep -qE "^REPO_BRANCH[[:space:]]*[:?+]?=[[:space:]]*${SUKISU_RESOLVED_SHA}[[:space:]]*$" "$KSU_BRANCH_FILE"; then
+              echo "未能将 SukiSU Nova REPO_BRANCH 对齐到 $SUKISU_RESOLVED_SHA"
+              exit 1
+            fi
+            KSU_VERSION=$((30000 + KSU_COMMIT_COUNT + 996))
+            echo "KSUVER=$KSU_VERSION" >> $GITHUB_ENV
+            echo "ksuver=$KSU_VERSION" >> $GITHUB_OUTPUT
+            echo "KSU_COMMIT_SHA=$SUKISU_RESOLVED_SHA" >> $GITHUB_ENV
+            echo "SukiSU Nova version: $KSU_VERSION ($SUKISU_RESOLVED_SHA; $KSU_COMMIT_COUNT commits + 996)"
+            CFLAGS_MK="./KernelSU/kernel/kbuild-config/cflags.mk"
+            if [[ -f "$CFLAGS_MK" ]] && \
+               grep -q '^CONFIG_GENDWARFKSYMS=y' ./common/arch/arm64/configs/gki_defconfig && \
+               grep -q -- '-g0 -fno-unwind-tables' "$CFLAGS_MK"; then
+              sed -i 's/CFLAGS_core\/init.o += -g0 -fno-unwind-tables/CFLAGS_core\/init.o += -g -fno-unwind-tables/' "$CFLAGS_MK"
+              echo "SukiSU Nova init.o keeps DWARF for gendwarfksyms"
+            fi
           elif [[ ${{ github.event.inputs.ksu_type }} == "ksunext" ]]; then
             echo "正在配置KernelSU Next..."
             curl -LSs "https://raw.githubusercontent.com/pershoot/KernelSU-Next/refs/heads/dev-susfs/kernel/setup.sh" | bash -s dev-susfs
@@ -297,14 +385,25 @@ jobs:
         run: |
           cd kernel_workspace
           if [[ ${{ github.event.inputs.ksu_type }} != "none" ]]; then
-            echo "正在添加susfs补丁..."
-            git clone --depth=1 https://github.com/cctv18/susfs4oki.git susfs4ksu -b oki-${{ env.ANDROID_VERSION }}-${{ env.KERNEL_VERSION }}
-            cp ./susfs4ksu/kernel_patches/50_add_susfs_in_gki-${{ env.ANDROID_VERSION }}-${{ env.KERNEL_VERSION }}.patch ./common/
+            echo "正在添加官方 SUSFS v2.4.0 补丁..."
+            SUSFS_BRANCH="gki-${{ env.ANDROID_VERSION }}-${{ env.KERNEL_VERSION }}"
+            git clone --depth=1 --single-branch --branch "$SUSFS_BRANCH" \
+              https://gitlab.com/simonpunk/susfs4ksu.git susfs4ksu
+            SUSFS_VERSION=$(sed -n 's/^#define SUSFS_VERSION "\([^"]*\)"/\1/p' \
+              ./susfs4ksu/kernel_patches/include/linux/susfs.h)
+            if [[ "$SUSFS_VERSION" != "v2.4.0" ]]; then
+              echo "期望 SUSFS v2.4.0，实际获取到 '${SUSFS_VERSION:-unknown}'"
+              exit 1
+            fi
             cp ./susfs4ksu/kernel_patches/fs/* ./common/fs/
             cp ./susfs4ksu/kernel_patches/include/linux/* ./common/include/linux/
-            cd ./common
-            patch -p1 -F 3 < 50_add_susfs_in_gki-${{ env.ANDROID_VERSION }}-${{ env.KERNEL_VERSION }}.patch || true
-            cd ..
+            SUSFS_PATCH="$(pwd)/susfs4ksu/kernel_patches/50_add_susfs_in_${SUSFS_BRANCH}.patch"
+            SUSFS_HELPER="$RUNNER_TEMP/apply_kernel_susfs_patch.sh"
+            curl -fsSL --retry 5 --retry-delay 5 \
+              "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/other_patch/apply_kernel_susfs_patch.sh" \
+              -o "$SUSFS_HELPER"
+            bash "$SUSFS_HELPER" \
+              "$(pwd)/common" "$SUSFS_PATCH"
           else
             echo "已选择无内置KernelSU模式，跳过susfs配置..."
           fi
@@ -354,6 +453,28 @@ jobs:
           echo "CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y" >> ./common/arch/arm64/configs/gki_defconfig
           echo "CONFIG_KSU_SUSFS_OPEN_REDIRECT=y" >> ./common/arch/arm64/configs/gki_defconfig
           echo "CONFIG_KSU_SUSFS_SUS_MAP=y" >> ./common/arch/arm64/configs/gki_defconfig
+          if [[ -f ./KernelSU/kernel/Kconfig ]] && grep -q '^config KSU_SUSFS_PRIORITY_UID_FILTER' ./KernelSU/kernel/Kconfig; then
+            echo "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y" >> ./common/arch/arm64/configs/gki_defconfig
+          fi
+
+      - name: 启用 NoMount v2.4.0
+        if: inputs.nomount_enable
+        run: |
+          cd kernel_workspace/common
+          SETUP_SCRIPT="$RUNNER_TEMP/nomount-setup.sh"
+          curl -fsSL --retry 5 --retry-delay 5 \
+            https://raw.githubusercontent.com/maxsteeel/nomount/refs/tags/v2.4.0/kernel/setup.sh \
+            -o "$SETUP_SCRIPT"
+          bash "$SETUP_SCRIPT" v2.4.0
+          NOMOUNT_VERSION=$(git -C NoMount describe --tags --exact-match HEAD)
+          if [[ "$NOMOUNT_VERSION" != "v2.4.0" ]] || \
+             [[ ! -L fs/nomount ]] || \
+             ! grep -q 'source "fs/nomount/Kconfig"' fs/Kconfig; then
+            echo "NoMount v2.4.0 集成校验失败"
+            exit 1
+          fi
+          echo "CONFIG_NOMOUNT=y" >> ./arch/arm64/configs/gki_defconfig
+          echo "NoMount $NOMOUNT_VERSION 已集成"
           
       - name: 添加 KSU & 其他配置项
         run: |
@@ -722,7 +843,7 @@ jobs:
             exit 1
           fi
           if [[ ${{ github.event.inputs.ksu_type }} == "sukisu" ]]; then
-            KSU_TYPENAME="SukiSU"
+            KSU_TYPENAME="SukiSU-Nova"
           elif [[ ${{ github.event.inputs.ksu_type }} == "bakasu" ]]; then
             KSU_TYPENAME="BakaSU"
           elif [[ ${{ github.event.inputs.ksu_type }} == "ksunext" ]]; then
@@ -764,7 +885,9 @@ jobs:
           echo "Kernel Ver: $FULL_VERSION" >> ./ak3.log
           echo "KSU Branch: ${KSU_TYPENAME}" >> ./ak3.log
           echo "KSU Ver: ${KSUVER}" >> ./ak3.log
+          echo "KSU Commit: ${KSU_COMMIT_SHA:-unknown}" >> ./ak3.log
           echo "susfs: ${{ github.event.inputs.susfs_enable }}" >> ./ak3.log
+          echo "NoMount v2.4.0: ${{ github.event.inputs.nomount_enable }}" >> ./ak3.log
           echo "KPM: ${{ github.event.inputs.kpm_enable }}" >> ./ak3.log
           echo "LZ4: ${{ github.event.inputs.lz4_enable }}" >> ./ak3.log
           echo "LZ4KD: ${{ github.event.inputs.lz4kd_enable }}" >> ./ak3.log
@@ -825,7 +948,7 @@ jobs:
           TAG_HEAD="OPPO-OPlus-Realme-build"
           echo "TAG_HEAD=$TAG_HEAD" >> $GITHUB_ENV
           if [[ ${{ github.event.inputs.ksu_type }} == "sukisu" ]]; then
-            KSU_TYPENAME="SukiSU Ultra"
+            KSU_TYPENAME="SukiSU Nova"
           elif [[ ${{ github.event.inputs.ksu_type }} == "bakasu" ]]; then
             KSU_TYPENAME="BakaSU"
           elif [[ ${{ github.event.inputs.ksu_type }} == "ksunext" ]]; then
@@ -859,7 +982,8 @@ jobs:
           - Re-Kernel支持：${{ github.event.inputs.rekernel_enable }}
           - 内核级基带保护支持：${{ github.event.inputs.baseband_guard }}
           - BakaSU管理器下载：[BakaSU_CI](https://github.com/cctv18/BakaSU_CI/releases)
-          - SukiSU Ultra管理器下载：[SukiSU-Ultra](https://github.com/SukiSU-Ultra/SukiSU-Ultra/releases)
+          - SukiSU兼容管理器下载：[SukiSU-Ultra](https://github.com/SukiSU-Ultra/SukiSU-Ultra/releases)
+          - NoMount v2.4.0配套模块下载：[NoMount releases](https://github.com/maxsteeel/nomount/releases/tag/v2.4.0)
           - KernelSU Next管理器下载：[KernelSU-Next](https://github.com/KernelSU-Next/KernelSU-Next/releases)
           - KSU原版管理器下载：[KernelSU](https://github.com/tiann/KernelSU/releases)
           
@@ -870,7 +994,7 @@ jobs:
           ### 📋 安装方法 | Installation Guide
           1. 若你的手机已经安装了第三方Recovery（如TWRP)，可下载对应机型的AnyKernel刷机包后进入Recovery模式，通过Recovery刷入刷机包后重启设备；
           2. 若你的手机之前已有 root 权限，可在手机上安装[HorizonKernelFlasher](https://github.com/libxzr/HorizonKernelFlasher/releases)，在HorizonKernelFlasher中刷入AnyKernel刷机包并重启；
-          3. 若你之前已刷入SukiSU Ultra内核，且SukiSU Ultra管理器已更新至最新版本，可在SukiSU Ultra管理器中直接刷入AnyKernel刷机包并重启；
+          3. 若你之前已刷入 SukiSU Nova 内核，可使用 SukiSU 兼容管理器直接刷入 AnyKernel 刷机包并重启；
           4. 刷入无lz4kd补丁版的内核前若刷入过lz4kd补丁版的内核，为避免出错，请先关闭zram模块；
           5. 由于KernelSU上游更新了元模块功能，最新版KSU管理器（包括除KernelSU Next以外的各分支）需要配合元模块(metamodule)才能正常挂载模块。目前的元模块包括[meta overlayfs](https://github.com/KernelSU-Modules-Repo/meta-overlayfs), [mountify](https://github.com/backslashxx/mountify), [meta magicmount](https://github.com/7a72/meta-magic_mount/), [meta magicmount rs](https://github.com/Tools-cx-app/meta-magic_mount/), [hybrid mount](https://github.com/YuzakiKokuban/meta-hybrid_mount)等。若你是第一次使用KSU或刚从旧版KSU管理器升级至新版，请先安装一个元模块，这样其他涉及系统挂载的模块才能正常运行；
           6. KernelPatch Next（即KPN）是一个独立于KSU的KPM实现，可以运行在任意KSU/面具环境中（不适用于Apatch），且不能与(Re)SukiSU内置的kpm功能共同使用，使用前请保证你的内核没有内置的kpm实现/修补。
