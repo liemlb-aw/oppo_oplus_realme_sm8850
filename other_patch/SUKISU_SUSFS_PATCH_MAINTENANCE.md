@@ -10,7 +10,7 @@ Current pins:
 - SUSFS v2.4.0 integration: `a4e428a3635b8e4ab78c94f9c0e295aa9cb7ddf0`
 - NoMount v2.4.0: `950d2ca6193d26fcd460e39397c31758e04d06ae`
 
-The adapter disables preinit explicitly and is only supported for the pinned Nova revision. Its patch applies cleanly to the pinned Nova source; a full kernel build is still required to confirm compilation. If Nova or SUSFS changes, regenerate and validate the adapter against the new exact revisions before changing workflow pins. The remaining sections are historical notes for the earlier Ultra integration.
+The adapter disables preinit explicitly, switches Nova to SUSFS's direct-hook ABI, and removes the legacy syscall-event bridge, hook manager, task marker, and per-architecture syscall-hook objects. It keeps the ARM64 text-patching helper used by mount-hide. The adapter is only supported for the pinned Nova revision. Its patch applies cleanly to the pinned Nova source; a full kernel build is still required to confirm compilation. If Nova or SUSFS changes, regenerate and validate the adapter against the new exact revisions before changing workflow pins. The remaining sections are historical notes for the earlier Ultra integration.
 
 The historical paired patches are:
 

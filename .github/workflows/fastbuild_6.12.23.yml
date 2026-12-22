@@ -493,6 +493,10 @@ jobs:
               || { echo "::error::SukiSU SUSFS adapter did not add its Kconfig entry"; exit 1; }
             grep -q 'DEFINE_STATIC_KEY_TRUE(ksu_su_compat_enabled)' KernelSU/kernel/feature/sucompat.c \
               || { echo "::error::SukiSU SUSFS adapter did not add the required direct-hook key"; exit 1; }
+            if grep -Eq '^kernelsu-objs[[:space:]]*\+=[[:space:]]+hook/(lsm_hook|syscall_event_bridge|syscall_hook_manager|tp_marker|arm64/syscall_hook|x86_64/syscall_hook|riscv64/syscall_hook)\.o$' KernelSU/kernel/Kbuild; then
+              echo "::error::Legacy syscall-hook objects must not be built with the SUSFS direct-hook adapter"
+              exit 1
+            fi
             echo "SukiSU Nova v3.0.0 SUSFS adapter applied"
           fi
           if [[ ${{ github.event.inputs.ksu_type }} == "ksu" ]]; then

@@ -1,8 +1,24 @@
 diff --git a/kernel/Kbuild b/kernel/Kbuild
-index 12fe07af2c671e482bfe88454c7a94032d834c73..850c66b50d9c3bcaff5355188ef596ce017a5a02 100644
+index 12fe07af2c671e482bfe88454c7a94032d834c73..e7c1ad1456cdf5012471f7ef30478afc75b3c265 100644
 --- a/kernel/Kbuild
 +++ b/kernel/Kbuild
-@@ -127,50 +127,9 @@ endif
+@@ -9,15 +8,4 @@
+-kernelsu-objs += hook/lsm_hook.o
+ kernelsu-objs += hook/setuid_hook.o
+-kernelsu-objs += hook/syscall_event_bridge.o
+-kernelsu-objs += hook/syscall_hook_manager.o
+-kernelsu-objs += hook/tp_marker.o
+ ifeq ($(CONFIG_ARM64),y)
+ kernelsu-objs += hook/arm64/patch_memory.o
+-kernelsu-objs += hook/arm64/syscall_hook.o
+-else ifeq ($(CONFIG_X86_64),y)
+-kernelsu-objs += hook/x86_64/patch_memory.o
+-kernelsu-objs += hook/x86_64/syscall_hook.o
+-else ifeq ($(CONFIG_RISCV),y)
+-kernelsu-objs += hook/riscv64/patch_memory.o
+-kernelsu-objs += hook/riscv64/syscall_hook.o
+ endif
+@@ -127,50 +116,9 @@ endif
  endif
  
  ccflags-y += -I$(KSU_KERNEL_DIR) -I$(KSU_KERNEL_DIR)/include
