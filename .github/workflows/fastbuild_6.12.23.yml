@@ -476,6 +476,19 @@ jobs:
           else
             echo "已选择无内置KernelSU模式，跳过susfs配置..."
           fi
+          if [[ "${{ github.event.inputs.ksu_type }}" == "sukisu" ]]; then
+            [[ "$(git -C KernelSU rev-parse HEAD)" == "$SUKISU_COMMIT" ]] \
+              || { echo "::error::The SUSFS adapter is pinned to SukiSU Nova v3.0.0 ($SUKISU_COMMIT)"; exit 1; }
+            SUKISU_SUSFS_PATCH="$GITHUB_WORKSPACE/other_patch/sukisu_susfs_full.patch"
+            git -C KernelSU apply --check "$SUKISU_SUSFS_PATCH" \
+              || { echo "::error::SukiSU Nova SUSFS adapter does not apply cleanly"; exit 1; }
+            git -C KernelSU apply "$SUKISU_SUSFS_PATCH"
+            grep -q '^config KSU_SUSFS$' KernelSU/kernel/Kconfig \
+              || { echo "::error::SukiSU SUSFS adapter did not add its Kconfig entry"; exit 1; }
+            grep -q 'DEFINE_STATIC_KEY_TRUE(ksu_su_compat_enabled)' KernelSU/kernel/feature/sucompat.c \
+              || { echo "::error::SukiSU SUSFS adapter did not add the required direct-hook key"; exit 1; }
+            echo "SukiSU Nova v3.0.0 SUSFS adapter applied"
+          fi
           if [[ ${{ github.event.inputs.ksu_type }} == "ksu" ]]; then
             echo "正在为原版 KernelSU (tiann/KernelSU)添加补丁..."
             cp ./susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch ./KernelSU/

@@ -2,7 +2,7 @@
 
 ## Current 6.12.23 Workflow
 
-The 6.12.23 workflow now uses SukiSU Nova v3.0.0's native SUSFS integration with the pinned SUSFS v2.4.0 Android 16 / 6.12 kernel patch. It no longer downloads or applies `sukisu_susfs_full.patch` or `sukisu_susfs_kernel.patch`; the procedures below document the legacy Ultra adapter and must not be used to configure the current workflow.
+The 6.12.23 workflow pins SukiSU Nova v3.0.0, SUSFS v2.4.0 for Android 16 / 6.12, and NoMount v2.4.0. Nova v3.0.0 does not provide the `KSU_SUSFS` integration required by the SUSFS kernel patch, so the workflow applies `sukisu_susfs_full.patch`, rebased specifically on the Nova v3.0.0 commit below. The workflow applies the pinned upstream SUSFS kernel patch directly; `sukisu_susfs_kernel.patch` is a historical paired patch and is not applied.
 
 Current pins:
 
@@ -10,9 +10,9 @@ Current pins:
 - SUSFS v2.4.0 integration: `a4e428a3635b8e4ab78c94f9c0e295aa9cb7ddf0`
 - NoMount v2.4.0: `950d2ca6193d26fcd460e39397c31758e04d06ae`
 
-The remaining sections are historical notes for maintaining the legacy Ultra adapter only.
+The adapter disables preinit explicitly and is only supported for the pinned Nova revision. Its patch applies cleanly to the pinned Nova source; a full kernel build is still required to confirm compilation. If Nova or SUSFS changes, regenerate and validate the adapter against the new exact revisions before changing workflow pins. The remaining sections are historical notes for the earlier Ultra integration.
 
-This guide describes the two legacy patches, which are not consumed by the current workflow:
+The historical paired patches are:
 
 - `sukisu_susfs_full.patch` modifies the SukiSU checkout under `KernelSU/`.
 - `sukisu_susfs_kernel.patch` modifies the Android common kernel checkout under `common/`.
@@ -37,12 +37,12 @@ The original investigation found that:
 Always record and build against exact commit SHAs for all three inputs:
 
 1. The Android common kernel source.
-2. SukiSU Ultra.
+2. SukiSU Nova (the current adapter is pinned to v3.0.0).
 3. The SUSFS fork and branch used by the workflow.
 
-The legacy patches were built against `cctv18/susfs4oki` on its Android 16 / 6.12 development branch. The current workflow uses its pinned v2.4.0 patch directly with Nova's native SUSFS support.
+The historical paired kernel patch was built against `cctv18/susfs4oki` on its Android 16 / 6.12 development branch. The current workflow uses the upstream kernel patch from the pinned SUSFS v2.4.0 commit together with the Nova-specific adapter described above.
 
-As of the current patch revision, local research used SukiSU `48b5e405271caf2d6a0fe9cf5c787090c4f9d67e` and the workflow pins SUSFS `5f236a7b573c5a21ad0e5871ee96b63b89486596`. Kernel commit `1fdec1073c8fa24282dcbe8395593759c2ce0d17` was used for earlier validation, but the corresponding workflow pin is commented out. These are historical maintenance baselines, not a guarantee of the revisions a run currently fetches. Before regenerating or releasing patches, pin the actual workflow inputs and verify the checked-out SHAs in its logs.
+Earlier Ultra integration research used SukiSU `48b5e405271caf2d6a0fe9cf5c787090c4f9d67e` and SUSFS `5f236a7b573c5a21ad0e5871ee96b63b89486596`; these are historical baselines. Kernel commit `1fdec1073c8fa24282dcbe8395593759c2ce0d17` was used for earlier validation, but the corresponding workflow pin is commented out. Before regenerating or releasing patches, pin the actual workflow inputs and verify the checked-out SHAs in its logs.
 
 ## Prepare a Scratch Workspace
 
